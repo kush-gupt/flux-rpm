@@ -87,15 +87,21 @@ resolve_ac_subst() {
         val=$cand
     done < <(grep -o "${var}=[^],)]*" "$cac" 2>/dev/null || true)
     # AS_VAR_SET(fluxsecuritycfdir, $sysconfdir/flux/security/conf.d)
+    # The variable name may or may not be bracketed, and the value
+    # may be bracketed too; strip the call's closing paren and any
+    # value brackets after extracting it.
     while IFS= read -r cand; do
         cand=${cand#*,}
         cand=${cand//\'/}
         cand=${cand//\"/}
         cand=${cand//[[:space:]]/}
+        cand=${cand%)}
+        cand=${cand#"["}
+        cand=${cand%"]"}
         [[ -n "$cand" ]] || continue
         [[ "$cand" == *withval* || "$cand" == *with_* ]] && continue
         val=$cand
-    done < <(grep -o "AS_VAR_SET(\[${var}\]\?,[^)]*)" "$cac" 2>/dev/null || true)
+    done < <(grep -oE "AS_VAR_SET\(\[?${var}\]?,[^)]*\)" "$cac" 2>/dev/null || true)
     # adl_RECURSIVE_EVAL(["$libdir/flux/modules"], [fluxmoddir])
     while IFS= read -r cand; do
         cand=${cand#*\"}
@@ -184,34 +190,111 @@ resolve_am_dir() {
     echo "$raw"
 }
 
-# True if every item of an unresolved entry is plausibly covered by
-# an existing %files line already: the item's basename is listed, or
-# a listed directory's name matches the item's leading component or
-# the raw install dir's last component. This keeps genuinely
-# unresolvable but covered entries quiet — e.g. flux-core's lua_DATA,
-# whose $(luadir) depends on the lua version and which the spec
-# covers with %{_datadir}/lua/*/... globs.
+# Normalize a raw install-dir value to the directory name it
+# denotes: last path component, autoconf/shell punctuation stripped,
+# and a trailing "dir" suffix dropped (luadir -> lua,
+# fluxbashcompletiondir -> fluxbashcompletion).
+unresolved_dir_name() {
+    local name=${1##*/}
+    name=$(printf '%s' "$name" | tr -d '$(){}@' | tr -d "\"'")
+    if [[ ${#name} -gt 3 && $name == *dir ]]; then
+        name=${name%dir}
+    fi
+    printf '%s' "$name"
+}
+
+# True if an existing %files entry covers a bare-basename item of an
+# unresolved entry. A same-named file packaged somewhere else proves
+# nothing: the entry's parent directory must be the directory the
+# item installs to (the normalized install-dir name). A glob parent
+# component (a version subdir, as in the lua tree) defers to the
+# literal component before it. An entry that names the install
+# directory itself also covers the item: RPM includes a listed
+# directory recursively.
+entry_covers_bare_item() {
+    local entry=$1 base=$2 norm_dir=$3
+    local last parent prev
+    last="${entry##*/}"
+    if [[ -n "$norm_dir" && "$last" == "$norm_dir" && "$last" != "$base" \
+       && "$last" != *.* ]]; then
+        return 0
+    fi
+    case $base in
+        $last) ;;
+        *) return 1 ;;
+    esac
+    [[ "$entry" == */* ]] || return 1
+    parent="${entry%/*}"
+    parent="${parent##*/}"
+    if [[ "$parent" == *'*'* ]]; then
+        prev="${entry%/*}"
+        prev="${prev%/*}"
+        prev="${prev##*/}"
+        [[ "$prev" == "$norm_dir" ]] && return 0
+        return 1
+    fi
+    [[ "$parent" == "$norm_dir" ]]
+}
+
+# True if every item of an unresolved entry is covered by an
+# existing %files line already. Coverage requires a path or
+# directory match, never a basename alone:
+#  * the entry names the item's exact relative path, or its tail
+#    after the last glob component does (version-glob trees);
+#  * the entry names the install directory itself, or the item's
+#    parent directory (RPM includes a listed directory recursively);
+#  * for a bare basename, entry_covers_bare_item requires the
+#    entry's parent directory to be the install directory.
+# This keeps genuinely unresolvable but covered entries quiet —
+# e.g. flux-core's lua_DATA, whose $(luadir) depends on the lua
+# version and which the spec covers with %{_datadir}/lua/*/...
+# globs — without letting an unrelated same-named file elsewhere
+# silence a real gap.
 unresolved_items_covered() {
     local dir_val=$1 items=$2
-    local item base first raw entry last covered
-    local -a entries=()
+    local item base raw entry tail parent covered norm_dir i lastglob
+    local -a entries=() comps=()
+    norm_dir=$(unresolved_dir_name "$dir_val")
     for raw in "${spec_lines[@]}"; do
         entry=$(normalize_files_entry "$raw")
         [[ -n "$entry" ]] || continue
         entries+=("$entry")
     done
     for item in $items; do
+        item="${item%.in}"
         base="${item##*/}"
-        base="${base%.in}"
-        first="${item%%/*}"
         covered=0
         for entry in "${entries[@]}"; do
-            last="${entry##*/}"
-            if [[ "$last" == "$base" || "$last" == "$first" ]]; then
-                covered=1
-                break
-            fi
-            if [[ -n "$dir_val" && "$last" == "${dir_val##*/}" ]]; then
+            if [[ "$item" == */* ]]; then
+                if [[ -n "$norm_dir" && "${entry##*/}" == "$norm_dir" \
+                   && "${entry##*/}" != *.* ]]; then
+                    covered=1
+                    break
+                fi
+                if [[ "$entry" == */"$item" || "$entry" == "$item" ]]; then
+                    covered=1
+                    break
+                fi
+                if [[ "$entry" == *'*'* ]]; then
+                    IFS='/' read -r -a comps <<< "$entry"
+                    lastglob=-1
+                    for i in "${!comps[@]}"; do
+                        [[ "${comps[$i]}" == *'*'* ]] && lastglob=$i
+                    done
+                    if [[ $lastglob -ge 0 ]]; then
+                        tail=$(printf '/%s' "${comps[@]:$((lastglob + 1))}")
+                        if [[ "${tail#/}" == "$item" ]]; then
+                            covered=1
+                            break
+                        fi
+                    fi
+                fi
+                parent="${item%/*}"
+                if [[ "$entry" == */"$parent" || "$entry" == "$parent" ]]; then
+                    covered=1
+                    break
+                fi
+            elif entry_covers_bare_item "$entry" "$base" "$norm_dir"; then
                 covered=1
                 break
             fi
@@ -244,7 +327,11 @@ report_unresolved() {
     fi
     [[ "$found" -eq 1 ]] || return 0
     [[ -n "${UNRESOLVED_FILE:-}" ]] || return 0
-    if unresolved_items_covered "$dir_val" "$items"; then
+    # When the dir value is unknown entirely, the primary's own dir
+    # variable name (${prefix}dir, e.g. luadir for lua_DATA) still
+    # names the tree the entry belongs to; use it for the coverage
+    # check so a version-glob entry in that tree can cover the item.
+    if unresolved_items_covered "${dir_val:-${prefix}dir}" "$items"; then
         return 0
     fi
     printf '%s: %s_%s (install dir %s could not be mapped to an RPM path); %%files coverage not verified\n' \
@@ -1122,6 +1209,115 @@ EOF
         || { echo "FAIL: unresolvable entry not reported" >&2; return 1; }
     grep -q 'thing.conf' "$spec3" \
         && { echo "FAIL: unresolvable entry was packaged" >&2; return 1; }
+
+    # Unresolved but covered: lua_DATA whose $(luadir) cannot be
+    # resolved (the version-dependent lua tree). The spec covers it
+    # with version-glob entries, so nothing is packaged and nothing
+    # is reported.
+    local src4="$tmp/src4" spec4="$tmp/test4.spec" notes4="$tmp/notes4.txt" unres4="$tmp/unres4.txt"
+    mkdir -p "$src4/Test"
+    : > "$src4/fluxometer.lua"
+    : > "$src4/foo.lua"
+    : > "$src4/Test/Builder.lua"
+    : > "$src4/Test/More.lua"
+    cat > "$src4/Makefile.am" <<'EOF'
+luadir = @luadir@
+dist_lua_DATA = fluxometer.lua
+fluxluadir = @luadir@/flux
+dist_fluxlua_DATA = foo.lua
+fluxometerdir = @luadir@/fluxometer
+nobase_dist_fluxometer_DATA = Test/Builder.lua Test/More.lua
+EOF
+    cat > "$spec4" <<'EOF'
+Name: test4
+%files
+%{_datadir}/lua/*/fluxometer.lua
+%{_datadir}/lua/*/flux
+%{_datadir}/lua/*/fluxometer
+%changelog
+* Wed Sep 02 2026 test - 1-1
+- initial
+EOF
+    "$0" "$spec4" "$src4" "$notes4" "$unres4"
+    [[ ! -s "$unres4" ]] \
+        || { echo "FAIL: covered lua entry reported unresolved" >&2; return 1; }
+    [[ ! -s "$notes4" ]] \
+        || { echo "FAIL: covered lua entry changed the spec" >&2; return 1; }
+
+    # Same lua coverage when the dir variable is not defined in the
+    # Makefile.am at all (the t/ shape: luadir comes from configure
+    # macros the sync cannot see). The primary's own name still
+    # identifies the tree, so the version-glob entry covers it.
+    local src6="$tmp/src6" spec6="$tmp/test6.spec" notes6="$tmp/notes6.txt" unres6="$tmp/unres6.txt"
+    mkdir -p "$src6"
+    : > "$src6/fluxometer.lua"
+    cat > "$src6/Makefile.am" <<'EOF'
+lua_DATA = fluxometer.lua
+EOF
+    cat > "$spec6" <<'EOF'
+Name: test6
+%files
+%{_datadir}/lua/*/fluxometer.lua
+%changelog
+* Wed Sep 02 2026 test - 1-1
+- initial
+EOF
+    "$0" "$spec6" "$src6" "$notes6" "$unres6"
+    [[ ! -s "$unres6" ]] \
+        || { echo "FAIL: undefined-dir lua entry reported unresolved" >&2; return 1; }
+    [[ ! -s "$notes6" ]] \
+        || { echo "FAIL: undefined-dir lua entry changed the spec" >&2; return 1; }
+
+    # A same-named file packaged in a different directory must NOT
+    # silence an unresolved entry: the account file below lives in
+    # the flux libdir, while the unresolved entry installs its own
+    # account file to a directory the sync cannot map.
+    local src5="$tmp/src5" spec5="$tmp/test5.spec" notes5="$tmp/notes5.txt" unres5="$tmp/unres5.txt"
+    mkdir -p "$src5"
+    : > "$src5/account"
+    cat > "$src5/Makefile.am" <<'EOF'
+otherdir = @otherdir@
+dist_other_DATA = account
+EOF
+    cat > "$spec5" <<'EOF'
+Name: test5
+%files
+%{_libdir}/flux/account
+%changelog
+* Wed Sep 02 2026 test - 1-1
+- initial
+EOF
+    "$0" "$spec5" "$src5" "$notes5" "$unres5"
+    grep -q 'other_DATA' "$unres5" \
+        || { echo "FAIL: same-basename entry falsely counted as coverage" >&2; return 1; }
+
+    # flux-security shape: the install dir is defined only in
+    # configure.ac via an unbracketed AS_VAR_SET. It must resolve
+    # and package the file at the real destination, not fall back
+    # to an unresolved report.
+    local src7="$tmp/src7" spec7="$tmp/test7.spec" notes7="$tmp/notes7.txt" unres7="$tmp/unres7.txt"
+    mkdir -p "$src7/etc"
+    : > "$src7/etc/sign.toml"
+    cat > "$src7/etc/Makefile.am" <<'EOF'
+dist_fluxsecuritycf_DATA = sign.toml
+EOF
+    cat > "$src7/configure.ac" <<'EOF'
+AS_VAR_SET(fluxsecuritycfdir, $sysconfdir/flux/security/conf.d)
+AC_SUBST(fluxsecuritycfdir)
+EOF
+    cat > "$spec7" <<'EOF'
+Name: test7
+%files
+%{_libdir}/libflux-security.so.1
+%changelog
+* Wed Sep 02 2026 test - 1-1
+- initial
+EOF
+    "$0" "$spec7" "$src7" "$notes7" "$unres7"
+    grep -q '%{_sysconfdir}/flux/security/conf.d/sign.toml' "$spec7" \
+        || { echo "FAIL: AS_VAR_SET dir not resolved / sign.toml not packaged" >&2; return 1; }
+    [[ ! -s "$unres7" ]] \
+        || { echo "FAIL: AS_VAR_SET entry reported unresolved" >&2; return 1; }
 
     echo "self-test passed"
 }
