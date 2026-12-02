@@ -17,7 +17,17 @@
 # outright, so libflux-resourcecount and flux-resourcecount.pc shipped
 # unpackaged while the PR claimed %files was synced.
 #
-# Usage: sync-spec-files.sh SPEC SRC_TREE [NOTES_FILE]
+# The flux-accounting 0.64.0 bump exposed the generic *_DATA loop: it
+# only ever emitted cron.daily destinations, so the new bash
+# completion drop-in (dist_fluxbashcompletion_DATA, installed to
+# ${datadir}/flux/bash-completion via a configure.ac @var@ dir) was
+# seen and silently dropped. The generic loop now packages any
+# install entry whose directory resolves (including @var@ dirs from
+# configure.ac and the ${datadir} family), and reports the ones it
+# cannot resolve to UNRESOLVED_FILE so the PR body can flag them
+# instead of asserting %files was synced.
+#
+# Usage: sync-spec-files.sh SPEC SRC_TREE [NOTES_FILE] [UNRESOLVED_FILE]
 #
 # NOTES_FILE (default: /tmp/added_files.txt) receives changelog bullets
 # for files added to or dropped from %files. The script is idempotent:
@@ -56,9 +66,68 @@ flatten_continuations() {
     '
 }
 
+# Resolve a directory variable whose value lives in configure.ac,
+# e.g. fluxbashcompletiondir in:
+#   AC_ARG_WITH([fluxbashcompletiondir],
+#       [AS_HELP_STRING([--with-fluxbashcompletiondir=DIR], [...])],
+#       [fluxbashcompletiondir=$withval],
+#       [fluxbashcompletiondir='${datadir}/flux/bash-completion'])
+# Prints the raw (unexpanded) value of the last assignment that is
+# not just a passthrough of the --with value, or nothing.
+resolve_ac_subst() {
+    local cac=$1 var=$2 cand val=""
+    [[ -f "$cac" ]] || return 0
+    while IFS= read -r cand; do
+        cand=${cand#*=}
+        cand=${cand//\'/}
+        cand=${cand//\"/}
+        cand=${cand//[[:space:]]/}
+        [[ -n "$cand" ]] || continue
+        [[ "$cand" == *withval* || "$cand" == *with_* ]] && continue
+        val=$cand
+    done < <(grep -o "${var}=[^],)]*" "$cac" 2>/dev/null || true)
+    # AS_VAR_SET(fluxsecuritycfdir, $sysconfdir/flux/security/conf.d)
+    while IFS= read -r cand; do
+        cand=${cand#*,}
+        cand=${cand//\'/}
+        cand=${cand//\"/}
+        cand=${cand//[[:space:]]/}
+        [[ -n "$cand" ]] || continue
+        [[ "$cand" == *withval* || "$cand" == *with_* ]] && continue
+        val=$cand
+    done < <(grep -o "AS_VAR_SET(\[${var}\]\?,[^)]*)" "$cac" 2>/dev/null || true)
+    # adl_RECURSIVE_EVAL(["$libdir/flux/modules"], [fluxmoddir])
+    while IFS= read -r cand; do
+        cand=${cand#*\"}
+        cand=${cand%%\"*}
+        [[ -n "$cand" ]] || continue
+        val=$cand
+    done < <(grep -o "adl_RECURSIVE_EVAL(\[\"[^\"]*\"\], \[${var}\])" "$cac" 2>/dev/null || true)
+    [[ -n "$val" ]] && echo "$val"
+    return 0
+}
+
 # Resolve a Makefile.am directory value to an RPM %files path.
+# $2 (optional) is the source tree root, used to expand @var@
+# autoconf substitutions from configure.ac (0.64.0: etc/Makefile.am
+# sets fluxbashcompletiondir = @fluxbashcompletiondir@, a value that
+# only exists as the AC_ARG_WITH default in configure.ac).
 resolve_am_dir() {
-    local raw=$1
+    local raw=$1 src=${2:-}
+    local var val guard=0
+    while [[ "$raw" == *@*@* && $guard -lt 3 ]]; do
+        guard=$((guard + 1))
+        var=$(echo "$raw" | sed -n 's/.*@\([A-Za-z_][A-Za-z0-9_]*\)@.*/\1/p')
+        [[ -n "$var" ]] || break
+        val=$(resolve_ac_subst "$src/configure.ac" "$var")
+        [[ -n "$val" ]] || return 1
+        raw=${raw//@${var}@/$val}
+    done
+    [[ "$raw" == *@* ]] && return 1
+    # Normalize bare $var (configure.ac shell style, e.g. the
+    # AS_VAR_SET value $sysconfdir/flux/security/conf.d) to $(var)
+    # so the mappings below apply.
+    raw=$(echo "$raw" | sed -E 's/\$([A-Za-z_][A-Za-z0-9_]*)/\$\(\1\)/g')
     raw=${raw//\$\(fluxlibdir\)/%{_libdir\}\/flux}
     raw=${raw//\$\(fluxcmddir\)/%{_libexecdir\}\/flux\/cmd}
     raw=${raw//\$\(fluxrc1dir\)/%{_sysconfdir\}\/flux\/rc1.d}
@@ -68,20 +137,120 @@ resolve_am_dir() {
     raw=${raw//\$\(fluxdatadir\)/%{_datadir\}\/flux}
     raw=${raw//\$\(fluxlibexecdir\)/%{_libexecdir\}\/flux}
     raw=${raw//\$\(libexecdir\)/%{_libexecdir\}}
+    raw=${raw//\$\{libexecdir\}/%{_libexecdir\}}
     raw=${raw//\$\(libdir\)/%{_libdir\}}
+    raw=${raw//\$\{libdir\}/%{_libdir\}}
     raw=${raw//\$\(sysconfdir\)/%{_sysconfdir\}}
+    raw=${raw//\$\{sysconfdir\}/%{_sysconfdir\}}
+    raw=${raw//\$\(datadir\)/%{_datadir\}}
+    raw=${raw//\$\{datadir\}/%{_datadir\}}
+    raw=${raw//\$\(datarootdir\)/%{_datadir\}}
+    raw=${raw//\$\{datarootdir\}/%{_datadir\}}
+    raw=${raw//\$\(includedir\)/%{_includedir\}}
+    raw=${raw//\$\{includedir\}/%{_includedir\}}
+    # Automake's per-package dirs (pkgdatadir = datadir/<name>, ...).
+    if [[ -n "${SPEC_NAME:-}" ]]; then
+        raw=${raw//\$\(pkgdatadir\)/%{_datadir\}\/$SPEC_NAME}
+        raw=${raw//\$\{pkgdatadir\}/%{_datadir\}\/$SPEC_NAME}
+        raw=${raw//\$\(pkglibdir\)/%{_libdir\}\/$SPEC_NAME}
+        raw=${raw//\$\{pkglibdir\}/%{_libdir\}\/$SPEC_NAME}
+        raw=${raw//\$\(pkglibexecdir\)/%{_libexecdir\}\/$SPEC_NAME}
+        raw=${raw//\$\{pkglibexecdir\}/%{_libexecdir\}\/$SPEC_NAME}
+        raw=${raw//\$\(pkgincludedir\)/%{_includedir\}\/$SPEC_NAME}
+        raw=${raw//\$\{pkgincludedir\}/%{_includedir\}\/$SPEC_NAME}
+    fi
     # %{_tmpfilesdir} is /usr/lib/tmpfiles.d, not %{_libdir} (/usr/lib64).
     raw=${raw//\$\(prefix\)\/lib\/tmpfiles.d/%{_tmpfilesdir\}}
+    raw=${raw//\$\{prefix\}\/lib\/tmpfiles.d/%{_tmpfilesdir\}}
     raw=${raw//\$\(prefix\)\/libexec/%{_libexecdir\}}
+    raw=${raw//\$\{prefix\}\/libexec/%{_libexecdir\}}
     raw=${raw//\$\(prefix\)\/lib/%{_libdir\}}
+    raw=${raw//\$\{prefix\}\/lib/%{_libdir\}}
     raw=${raw//\$\(prefix\)\/etc/%{_sysconfdir\}}
+    raw=${raw//\$\{prefix\}\/etc/%{_sysconfdir\}}
     raw=${raw%/}
-    # Refuse anything we could not fully expand.
-    if [[ "$raw" == *'$('* ]]; then
+    # Refuse anything we could not fully expand, and anything that is
+    # not recognizably an RPM macro path or an absolute path (an
+    # AC_ARG_WITH help-string placeholder like DIR must not leak
+    # through as a destination).
+    if [[ "$raw" == *'$'* || "$raw" == *'@'* ]]; then
         echo ""
         return 1
     fi
+    case "$raw" in
+        %\{*|/*) ;;
+        *) echo ""; return 1 ;;
+    esac
     echo "$raw"
+}
+
+# True if every item of an unresolved entry is plausibly covered by
+# an existing %files line already: the item's basename is listed, or
+# a listed directory's name matches the item's leading component or
+# the raw install dir's last component. This keeps genuinely
+# unresolvable but covered entries quiet — e.g. flux-core's lua_DATA,
+# whose $(luadir) depends on the lua version and which the spec
+# covers with %{_datadir}/lua/*/... globs.
+unresolved_items_covered() {
+    local dir_val=$1 items=$2
+    local item base first raw entry last covered
+    local -a entries=()
+    for raw in "${spec_lines[@]}"; do
+        entry=$(normalize_files_entry "$raw")
+        [[ -n "$entry" ]] || continue
+        entries+=("$entry")
+    done
+    for item in $items; do
+        base="${item##*/}"
+        base="${base%.in}"
+        first="${item%%/*}"
+        covered=0
+        for entry in "${entries[@]}"; do
+            last="${entry##*/}"
+            if [[ "$last" == "$base" || "$last" == "$first" ]]; then
+                covered=1
+                break
+            fi
+            if [[ -n "$dir_val" && "$last" == "${dir_val##*/}" ]]; then
+                covered=1
+                break
+            fi
+        done
+        [[ "$covered" -eq 1 ]] || return 1
+    done
+    return 0
+}
+
+# Record an install entry whose destination could not be resolved,
+# so the caller (the check-updates workflow) can flag it in the PR
+# body instead of the sync silently passing over it. When the dir is
+# merely undefined in Makefile.am, only report when at least one of
+# the entry's files exists in the tree: a generated nodist file that
+# is absent from the tarball is not evidence of a packaging gap.
+report_unresolved() {
+    local src=$1 am=$2 prefix=$3 primary=$4 dir_val=$5 items=$6
+    local item base found=0
+    if [[ -n "$dir_val" ]]; then
+        found=1
+    else
+        for item in $items; do
+            base="${item##*/}"
+            if [[ -f "$(dirname "$am")/$item" || -f "$(dirname "$am")/${item}.in" \
+               || -f "$(dirname "$am")/$base" || -f "$(dirname "$am")/${base}.in" ]]; then
+                found=1
+                break
+            fi
+        done
+    fi
+    [[ "$found" -eq 1 ]] || return 0
+    [[ -n "${UNRESOLVED_FILE:-}" ]] || return 0
+    if unresolved_items_covered "$dir_val" "$items"; then
+        return 0
+    fi
+    printf '%s: %s_%s (install dir %s could not be mapped to an RPM path); %%files coverage not verified\n' \
+        "${am#$src/}" "$prefix" "$primary" "${dir_val:-not defined in Makefile.am}" \
+        >> "$UNRESOLVED_FILE"
+    echo "WARNING: unresolved install dir for ${prefix}_${primary} in ${am#$src/}" >&2
 }
 
 # Resolve an autoconf variable (e.g. LIBFLUX_IDSET_VERSION_INFO) from
@@ -154,7 +323,7 @@ discover_candidates() {
             esac
             dir_val=$(echo "$vars" | sed -n "s/^${prefix}dir[[:space:]]*=[[:space:]]*//p" | tail -n1)
             if [[ -n "$dir_val" ]]; then
-                dest=$(resolve_am_dir "$dir_val") || continue
+                dest=$(resolve_am_dir "$dir_val" "$src") || continue
                 [[ -n "$dest" ]] || continue
             else
                 # Automake built-in install dirs are never defined in
@@ -216,30 +385,90 @@ discover_candidates() {
             done
         done <<< "$vars"
 
-        # cron.daily / other prefix_SCRIPTS+prefixdir pairs we can resolve.
-        # 0.89.0 replaced flux/system/cron.d/kvs-backup.cron with
-        # /etc/cron.daily/{50-flux-dump,51-flux-gc}.
+        # Generic prefix_SCRIPTS / prefix_DATA pairs. 0.89.0 replaced
+        # flux/system/cron.d/kvs-backup.cron with
+        # /etc/cron.daily/{50-flux-dump,51-flux-gc}, which is all this
+        # loop used to emit; every other destination was dropped on
+        # the floor, including 0.64.0's bash completion drop-in whose
+        # dir resolves fine once @var@ and ${datadir} are expanded.
+        # Now any resolvable destination is packaged, nobase_ entries
+        # keep their relative path (automake installs those verbatim;
+        # plain entries install under their basename), and entries
+        # whose dir cannot be resolved are reported as unresolved
+        # instead of passing silently.
         while IFS= read -r line; do
             stripped=$line
+            nobase=0
+            case "$stripped" in
+                nobase_*) nobase=1 ;;
+            esac
             stripped=${stripped#nobase_dist_}
+            stripped=${stripped#nobase_nodist_}
             stripped=${stripped#nobase_}
+            stripped=${stripped#nodist_}
             stripped=${stripped#dist_}
-            [[ "$stripped" =~ ^([A-Za-z_][A-Za-z0-9]*)_(SCRIPTS|DATA)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+            [[ "$stripped" =~ ^([A-Za-z_][A-Za-z0-9_]*)_(SCRIPTS|DATA)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
             prefix="${BASH_REMATCH[1]}"
+            primary="${BASH_REMATCH[2]}"
+            items="${BASH_REMATCH[3]}"
             case "$prefix" in
                 noinst|check|EXTRA|pkgconfig|bashcomp|fluxhelp|fluxnodocs|man) continue ;;
                 fluxcmd|fluxrc1|fluxrc3|systemdsystemunit) continue ;;
             esac
             dir_val=$(echo "$vars" | sed -n "s/^${prefix}dir[[:space:]]*=[[:space:]]*//p" | tail -n1)
-            [[ -n "$dir_val" ]] || continue
-            dest=$(resolve_am_dir "$dir_val") || continue
-            [[ -n "$dest" ]] || continue
-            for item in ${BASH_REMATCH[3]}; do
-                base="${item##*/}"
-                [[ -n "$base" && "$base" != *'$'* && "$base" != *'('* ]] || continue
-                if [[ "$dest" == *cron* ]]; then
-                    printf '%s\t%s\n' "${dest}/${base}" cron
+            if [[ -z "$dir_val" ]]; then
+                # flux defines most of its *dir variables centrally
+                # in configure.ac (plain assignment, AS_VAR_SET, or
+                # adl_RECURSIVE_EVAL), not in each Makefile.am.
+                dir_val=$(resolve_ac_subst "$src/configure.ac" "${prefix}dir")
+            fi
+            dest=""
+            if [[ -n "$dir_val" ]]; then
+                dest=$(resolve_am_dir "$dir_val" "$src") || dest=""
+            else
+                # Automake built-in dirs are never defined in
+                # Makefile.am itself.
+                case "$prefix" in
+                    bin) dest="%{_bindir}" ;;
+                    sbin) dest="%{_sbindir}" ;;
+                    libexec) dest="%{_libexecdir}" ;;
+                    etc) dest="%{_sysconfdir}" ;;
+                    data) dest="%{_datadir}" ;;
+                    doc) [[ -n "${SPEC_NAME:-}" ]] && dest="%{_docdir}/${SPEC_NAME}" ;;
+                    pkgdata) [[ -n "${SPEC_NAME:-}" ]] && dest="%{_datadir}/${SPEC_NAME}" ;;
+                    pkglib) [[ -n "${SPEC_NAME:-}" ]] && dest="%{_libdir}/${SPEC_NAME}" ;;
+                    pkglibexec) [[ -n "${SPEC_NAME:-}" ]] && dest="%{_libexecdir}/${SPEC_NAME}" ;;
+                    pkginclude) [[ -n "${SPEC_NAME:-}" ]] && dest="%{_includedir}/${SPEC_NAME}" ;;
+                esac
+            fi
+            if [[ -z "$dest" ]]; then
+                # Last resort: the standard flux *dir mappings in
+                # resolve_am_dir ($(fluxmoddir), $(fluxdatadir), ...).
+                dest=$(resolve_am_dir "\$(${prefix}dir)" "$src") || dest=""
+            fi
+            if [[ -z "$dest" ]]; then
+                report_unresolved "$src" "$am" "$prefix" "$primary" "$dir_val" "$items"
+                continue
+            fi
+            for item in $items; do
+                [[ "$item" != *'$'* && "$item" != *'('* ]] || continue
+                if [[ "$nobase" -eq 1 ]]; then
+                    rel="$item"
+                else
+                    rel="${item##*/}"
                 fi
+                rel="${rel%.in}"
+                [[ -n "$rel" ]] || continue
+                if [[ "$dest" == *cron* ]]; then
+                    kind=cron
+                elif [[ "$dest" == *bash-completion* ]]; then
+                    kind=bashcomp
+                elif [[ "$primary" == "DATA" ]]; then
+                    kind=data
+                else
+                    kind=script
+                fi
+                printf '%s\t%s\n' "${dest}/${rel}" "$kind"
             done
         done <<< "$vars"
 
@@ -252,7 +481,7 @@ discover_candidates() {
             dir_val=$(echo "$vars" | sed -n "s/^pkgconfigdir[[:space:]]*=[[:space:]]*//p" | tail -n1)
             dest="%{_libdir}/pkgconfig"
             if [[ -n "$dir_val" ]]; then
-                dest=$(resolve_am_dir "$dir_val") || continue
+                dest=$(resolve_am_dir "$dir_val" "$src") || continue
                 [[ -n "$dest" ]] || continue
             fi
             for item in $items; do
@@ -418,6 +647,8 @@ insert_files_entry() {
                 needle = "\\{_unitdir\\}/"
             } else if (kind == "cron") {
                 needle = "cron"
+            } else if (kind == "bashcomp") {
+                needle = "bash-completion"
             } else if (kind == "library") {
                 needle = "\\.so\\.[0-9]"
             } else if (kind == "pc") {
@@ -584,6 +815,9 @@ changelog_note() {
         rc)      echo "- Package ${name} rc hook" ;;
         unit)    echo "- Package ${name} systemd unit" ;;
         cron)    echo "- Package ${name} (cron.daily)" ;;
+        bashcomp) echo "- Package ${name} (bash completion drop-in)" ;;
+        data)    echo "- Package ${name} (new upstream data file)" ;;
+        script)  echo "- Package ${name} (new upstream script)" ;;
         library) echo "- Package ${name%.so.*} (new upstream library)" ;;
         pc)      echo "- Package ${name} (pkg-config file)" ;;
         man*)    echo "- Package ${kind} pages" ;;
@@ -836,6 +1070,59 @@ EOF
     "$0" "$spec2" "$src2" "$notes2"
     [[ ! -s "$notes2" ]] || { echo "FAIL: 0.91-shaped second run was not a no-op" >&2; return 1; }
 
+    # 0.64.0-shaped gap: a new bash completion drop-in whose install
+    # dir is an autoconf substitution (@fluxbashcompletiondir@) with
+    # the real value only in configure.ac's AC_ARG_WITH default.
+    local src3="$tmp/src3" spec3="$tmp/test3.spec" notes3="$tmp/notes3.txt" unres3="$tmp/unres3.txt"
+    mkdir -p "$src3/etc/bash-completion"
+    : > "$src3/etc/bash-completion/account"
+    cat > "$src3/etc/Makefile.am" <<'EOF'
+fluxbashcompletiondir = @fluxbashcompletiondir@
+dist_fluxbashcompletion_DATA = bash-completion/account
+EOF
+    cat > "$src3/configure.ac" <<'EOF'
+AC_ARG_WITH([fluxbashcompletiondir],
+    [AS_HELP_STRING([--with-fluxbashcompletiondir=DIR],
+        [Directory for flux bash completion drop-ins])],
+    [fluxbashcompletiondir=$withval],
+    [fluxbashcompletiondir='${datadir}/flux/bash-completion'])
+AC_SUBST(fluxbashcompletiondir)
+EOF
+    cat > "$spec3" <<'EOF'
+Name: test3
+%files
+%{_libdir}/flux/job-manager/plugins/mf_priority.so
+%changelog
+* Wed Sep 02 2026 test - 1-1
+- initial
+EOF
+    "$0" "$spec3" "$src3" "$notes3" "$unres3"
+    grep -q '%{_datadir}/flux/bash-completion/account' "$spec3" \
+        || { echo "FAIL: bash completion drop-in not packaged" >&2; return 1; }
+    grep -q -- '- Package account (bash completion drop-in)' "$notes3" \
+        || { echo "FAIL: bash completion changelog note missing" >&2; return 1; }
+    [[ ! -s "$unres3" ]] \
+        || { echo "FAIL: resolved bash completion entry reported unresolved" >&2; return 1; }
+
+    # Idempotent.
+    "$0" "$spec3" "$src3" "$notes3" "$unres3"
+    [[ ! -s "$notes3" ]] || { echo "FAIL: bash completion second run was not a no-op" >&2; return 1; }
+
+    # An install dir that cannot be mapped at all (@var@ with no
+    # configure.ac value) is reported as unresolved and NOT packaged,
+    # instead of being silently dropped like 0.64.0's was.
+    mkdir -p "$src3/whatsit"
+    : > "$src3/whatsit/thing.conf"
+    cat > "$src3/whatsit/Makefile.am" <<'EOF'
+whatsitdir = @whatsitdir@
+dist_whatsit_DATA = thing.conf
+EOF
+    "$0" "$spec3" "$src3" "$notes3" "$unres3"
+    grep -q 'whatsit_DATA' "$unres3" \
+        || { echo "FAIL: unresolvable entry not reported" >&2; return 1; }
+    grep -q 'thing.conf' "$spec3" \
+        && { echo "FAIL: unresolvable entry was packaged" >&2; return 1; }
+
     echo "self-test passed"
 }
 
@@ -849,12 +1136,14 @@ EOF
 SPEC=$1
 SRC=$2
 NOTES=${3:-/tmp/added_files.txt}
+UNRESOLVED_FILE=${4:-/tmp/unresolved_files.txt}
 SPEC_NAME=$(sed -n 's/^Name:[[:space:]]*//p' "$SPEC" | head -n1)
 
 [[ -f "$SPEC" ]] || { echo "ERROR: spec not found: $SPEC" >&2; exit 1; }
 [[ -d "$SRC" ]] || { echo "ERROR: source tree not found: $SRC" >&2; exit 1; }
 
 : > "$NOTES"
+: > "$UNRESOLVED_FILE"
 
 mapfile -t spec_lines < <(collect_spec_paths "$SPEC")
 
@@ -893,4 +1182,9 @@ else
     echo "Added ${added} %files entr$( [[ "$added" -eq 1 ]] && echo y || echo ies ), dropped ${dropped} stale"
     echo "Changelog notes:"
     cat "$NOTES"
+fi
+
+if [[ -s "$UNRESOLVED_FILE" ]]; then
+    echo "WARNING: install entries below could not be mapped to an RPM path; %files coverage is NOT fully verified:"
+    cat "$UNRESOLVED_FILE"
 fi
