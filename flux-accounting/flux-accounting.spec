@@ -127,9 +127,13 @@ find %{buildroot}%{_libexecdir}/flux/cmd -name '*.py' -exec chmod 755 {} \;
 %{_mandir}/man1/*.1*
 %{_mandir}/man5/*.5*
 
+# bash completion drop-in (new in 0.64.0)
+%{_datadir}/flux/bash-completion/account
+
 %changelog
 * Wed Dec 02 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.64.0-1
 - Update to v0.64.0
+- Package new bash completion drop-in (etc/bash-completion/account)
 
 * Wed Nov 04 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.63.0-1
 - Update to v0.63.0
