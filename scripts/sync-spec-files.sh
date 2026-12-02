@@ -219,10 +219,11 @@ entry_covers_bare_item() {
        && "$last" != *.* ]]; then
         return 0
     fi
-    case $base in
-        $last) ;;
-        *) return 1 ;;
-    esac
+    # The entry's final component may itself be a glob (e.g.
+    # %{_datadir}/lua/*/*.lua covers any bare lua file in the tree).
+    # The unquoted RHS is the point: bash [[ == ]] glob-matches.
+    # shellcheck disable=SC2053
+    [[ "$base" == $last ]] || return 1
     [[ "$entry" == */* ]] || return 1
     parent="${entry%/*}"
     parent="${parent##*/}"
