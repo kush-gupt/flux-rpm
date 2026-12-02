@@ -297,12 +297,20 @@ jobs:
           # the tarball installs are otherwise left out of %files, and
           # rpmbuild then fails with "Installed (but unpackaged)
           # file(s) found" (0.60.0 fairshare-emulate, 0.61.0
-          # resource_quotas + man5, 0.89.0 cron.daily dump/gc). Stale
-          # sysconf paths the tarball no longer ships are dropped
-          # (0.89.0 kvs-backup.cron).
+          # resource_quotas + man5, 0.89.0 cron.daily dump/gc, 0.64.0
+          # bash completion drop-in). Stale sysconf paths the tarball
+          # no longer ships are dropped (0.89.0 kvs-backup.cron).
+          # Install entries whose directory the sync cannot map to an
+          # RPM path land in /tmp/unresolved_files.txt and are flagged
+          # in the PR body, with the %files checkbox left unchecked.
           : > /tmp/added_files.txt
+          : > /tmp/unresolved_files.txt
           ./scripts/sync-spec-files.sh \
-            "$SPEC" "${SRCDIR}/${PACKAGE}-${VERSION}" /tmp/added_files.txt
+            "$SPEC" "${SRCDIR}/${PACKAGE}-${VERSION}" /tmp/added_files.txt \
+            /tmp/unresolved_files.txt
+          if [ -s /tmp/unresolved_files.txt ]; then
+            echo "::warning::sync-spec-files could not map every upstream install entry to an RPM path; %files coverage is not fully verified (see PR body)"
+          fi
 
           DATE=$(date -u '+%a %b %d %Y')
           {
@@ -332,6 +340,20 @@ jobs:
               echo "No packaging changes needed beyond the version bump."
             fi
             echo "NOTES_EOF"
+            # The %files checkbox in the PR body is only ticked when
+            # the sync actually verified coverage; unresolved install
+            # entries are listed for a human instead.
+            if [ -s /tmp/unresolved_files.txt ]; then
+              echo "files_synced=[ ]"
+              echo "files_warnings<<FWARN_EOF"
+              echo "**%files coverage could not be fully verified.** sync-spec-files.sh found upstream install entries it could not map to an RPM path. Check whether these files need %files entries before merging:"
+              sed 's/^/- /' /tmp/unresolved_files.txt
+              echo "FWARN_EOF"
+            else
+              echo "files_synced=[x]"
+              echo "files_warnings<<FWARN_EOF"
+              echo "FWARN_EOF"
+            fi
           } >> $GITHUB_OUTPUT
 
       - name: Check for new upstream build dependencies
@@ -501,7 +523,7 @@ jobs:
             ### Automated checks
             - [x] Spec validation passed (`rpmspec` parse, required fields, changelog format)
             - [x] ${{ steps.update-spec.outputs.patch_summary }}
-            - [x] `%files` synced against the new release tarball
+            - ${{ steps.update-spec.outputs.files_synced }} `%files` synced against the new release tarball
 
             ### Build dependencies
             ${{ steps.deps.outputs.new_deps }}
@@ -509,6 +531,7 @@ jobs:
             ### Packaging changes in this PR
             ${{ steps.update-spec.outputs.packaging_notes }}
             ${{ steps.update-spec.outputs.patch_warnings }}
+            ${{ steps.update-spec.outputs.files_warnings }}
 
             ### Still needs a human
             - [ ] Skim the release notes for behavior or config changes that affect packaging
