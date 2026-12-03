@@ -606,7 +606,7 @@ discover_candidates() {
     done < <(find "$src" -type d -name 'man[0-9]' -print0)
 
     # CMake install destinations (flux-sched).
-    if find "$src" -name CMakeLists.txt -print -quit | grep -q .; then
+    if grep -q . < <(find "$src" -name CMakeLists.txt -print -quit); then
         while IFS= read -r -d '' cmake; do
             flatten_continuations < "$cmake" | grep -E 'install\s*\(' | while IFS= read -r line; do
                 if [[ "$line" =~ DESTINATION[[:space:]]+[^[:space:]]*man([0-9]) ]]; then
@@ -818,7 +818,7 @@ drop_files_entry() {
 # True if $base or $base.in exists anywhere in the source tree.
 source_has_basename() {
     local src=$1 base=$2
-    find "$src" \( -name "$base" -o -name "${base}.in" \) -print -quit | grep -q .
+    grep -q . < <(find "$src" \( -name "$base" -o -name "${base}.in" \) -print -quit)
 }
 
 # Drop exact %{_sysconfdir} paths that the new tarball no longer ships
