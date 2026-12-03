@@ -1,5 +1,5 @@
 Name:    flux-core
-Version: 0.91.0
+Version: 0.92.0
 Release: 1%{?dist}
 Summary: Flux Resource Manager Framework
 License: LGPL-3.0-only
@@ -283,6 +283,17 @@ fi
 %{_mandir}/man3/*.3*
 
 %changelog
+* Thu Dec 03 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.92.0-1
+- Update to v0.92.0
+- python: switch ingest validator to use libresourcecount
+- support drop-in bash completions for external commands
+- libidset: conform to RFC 22 changes for unordered input
+- job-manager: add non-pack variants of the jobtap event post and jobspec update functions
+- libsubprocess: support on_sigstatus callback
+- Fix: job-info: validate service name in shell.init events
+- Fix: shell: answer requests that arrive during shell exit
+- Fix: shell: only connect to broker with a local:// URI
+
 * Wed Nov 04 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.91.0-1
 - Update to v0.91.0
 - Package new libflux-resourcecount library and its pkg-config file
