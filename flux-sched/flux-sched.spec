@@ -1,6 +1,6 @@
 Name:    flux-sched
 Version: 0.57.0
-Release: 1%{?dist}
+Release: 2%{?dist}
 Summary: Job Scheduling Facility for Flux Resource Manager Framework
 License: LGPL-3.0-only
 URL:     https://github.com/flux-framework/flux-sched
@@ -108,7 +108,7 @@ find %{buildroot}%{_libexecdir}/flux/cmd -name '*.py' -exec chmod 755 {} \;
 %{_sysconfdir}/flux/rc1.d/01-sched-fluxion
 %{_sysconfdir}/flux/rc3.d/01-sched-fluxion
 %config(noreplace) %{_sysconfdir}/flux/modprobe/modprobe.d/fluxion.toml
-# fluxion.py: Python plugin module (code), not config; intentionally not %config.
+# fluxion.py: Python plugin module (code), not config; intentionally not %%config.
 # rpmlint filters:
 #   non-conffile-in-etc /etc/flux/modprobe/rc1.d/fluxion.py
 %{_sysconfdir}/flux/modprobe/rc1.d/fluxion.py
@@ -134,6 +134,9 @@ find %{buildroot}%{_libexecdir}/flux/cmd -name '*.py' -exec chmod 755 {} \;
 %{_mandir}/man5/*
 
 %changelog
+* Thu Dec 03 2026 Kush Gupta <kushalgupta@gmail.com> - 0.57.0-2
+- Escape %%config in a %%files comment (rpmlint macro-in-comment)
+
 * Thu Nov 05 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.57.0-1
 - Update to v0.57.0
 - resource: address partial property RPC success

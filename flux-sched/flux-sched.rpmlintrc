@@ -8,3 +8,8 @@ addFilter("spelling-error.*(fluxion|qmanager)")
 
 # Internal libraries without standard soname - upstream build system issue
 addFilter("invalid-soname.*libsched-fluxion")
+
+# rc hooks and the fluxion.py plugin module under /etc are executable
+# code, not user config; the spec documents this at each entry.
+addFilter("non-conffile-in-etc.*/etc/flux/rc[13][.]d/01-sched-fluxion")
+addFilter("non-conffile-in-etc.*/etc/flux/modprobe/rc1[.]d/fluxion[.]py")
