@@ -1,5 +1,5 @@
 Name:    flux-core
-Version: 0.91.0
+Version: 0.92.0
 Release: 1%{?dist}
 Summary: Flux Resource Manager Framework
 License: LGPL-3.0-only
@@ -18,7 +18,7 @@ Source0: %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 %global ply_minver         3.9
 %global pyyaml_minver      3.10
 
-BuildRequires: pkgconfig(flux-security) >= 0.14
+BuildRequires: pkgconfig(flux-security) >= 0.16.0
 
 BuildRequires: pkgconfig(libzmq) >= 4.2.0
 BuildRequires: pkgconfig(jansson) >= 2.11
@@ -30,7 +30,7 @@ BuildRequires: pkgconfig(uuid)
 BuildRequires: pkgconfig(ncurses)
 BuildRequires: pkgconfig(libarchive)
 BuildRequires: pkgconfig(systemd)
-BuildRequires: (lua-devel >= 5.1 and lua-devel < 5.5)
+BuildRequires: (lua-devel >= 5.1 and lua-devel < 5.6)
 BuildRequires: munge-devel
 BuildRequires: lua-posix
 
@@ -283,6 +283,19 @@ fi
 %{_mandir}/man3/*.3*
 
 %changelog
+* Thu Dec 03 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.92.0-1
+- Update to v0.92.0
+- Raise flux-security BuildRequires to >= 0.16.0 (required by flux-core 0.92.0)
+- Allow lua-devel < 5.6: upstream 0.92.0 supports Lua 5.5, fixes fedora-45 and rawhide builds
+- python: switch ingest validator to use libresourcecount
+- support drop-in bash completions for external commands
+- libidset: conform to RFC 22 changes for unordered input
+- job-manager: add non-pack variants of the jobtap event post and jobspec update functions
+- libsubprocess: support on_sigstatus callback
+- Fix: job-info: validate service name in shell.init events
+- Fix: shell: answer requests that arrive during shell exit
+- Fix: shell: only connect to broker with a local:// URI
+
 * Wed Nov 04 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.91.0-1
 - Update to v0.91.0
 - Package new libflux-resourcecount library and its pkg-config file
