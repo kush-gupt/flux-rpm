@@ -18,3 +18,9 @@ addFilter("no-manual-page-for-binary flux-python")
 # Upstream fluxometer/conf.lua carries an outdated FSF postal address in its
 # license header; cosmetic upstream issue, not fixable from the packaging side.
 addFilter("incorrect-fsf-address.*fluxometer/conf[.]lua")
+
+# Cron scripts and shell lua.d plugins under /etc are executable code,
+# not user config files; the spec documents this at each entry.
+# (initrc.lua, the user entry point, is %config(noreplace).)
+addFilter("non-conffile-in-etc.*/etc/cron.daily/")
+addFilter("non-conffile-in-etc.*/etc/flux/shell/lua[.]d/")

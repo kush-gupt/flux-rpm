@@ -5,3 +5,7 @@ setBadness('unused-rpmlintrc-filter', 0)
 
 # Domain-specific term for fair share scheduling
 addFilter("spelling-error.*fairshare")
+
+# The rc1.d priority-update hook is an executable script, not user
+# config; the spec documents this at the entry.
+addFilter("non-conffile-in-etc.*/etc/flux/rc1[.]d/01-flux-account-priority-update")
