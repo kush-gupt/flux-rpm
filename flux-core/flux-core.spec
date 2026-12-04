@@ -18,7 +18,7 @@ Source0: %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 %global ply_minver         3.9
 %global pyyaml_minver      3.10
 
-BuildRequires: pkgconfig(flux-security) >= 0.14
+BuildRequires: pkgconfig(flux-security) >= 0.16.0
 
 BuildRequires: pkgconfig(libzmq) >= 4.2.0
 BuildRequires: pkgconfig(jansson) >= 2.11
@@ -285,6 +285,7 @@ fi
 %changelog
 * Thu Dec 03 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.92.0-1
 - Update to v0.92.0
+- Raise flux-security BuildRequires to >= 0.16.0 (required by flux-core 0.92.0)
 - python: switch ingest validator to use libresourcecount
 - support drop-in bash completions for external commands
 - libidset: conform to RFC 22 changes for unordered input
