@@ -30,7 +30,7 @@ BuildRequires: pkgconfig(uuid)
 BuildRequires: pkgconfig(ncurses)
 BuildRequires: pkgconfig(libarchive)
 BuildRequires: pkgconfig(systemd)
-BuildRequires: (lua-devel >= 5.1 and lua-devel < 5.5)
+BuildRequires: (lua-devel >= 5.1 and lua-devel < 5.6)
 BuildRequires: munge-devel
 BuildRequires: lua-posix
 
@@ -286,6 +286,7 @@ fi
 * Thu Dec 03 2026 github-actions[bot] <github-actions[bot]@users.noreply.github.com> - 0.92.0-1
 - Update to v0.92.0
 - Raise flux-security BuildRequires to >= 0.16.0 (required by flux-core 0.92.0)
+- Allow lua-devel < 5.6: upstream 0.92.0 supports Lua 5.5, fixes fedora-45 and rawhide builds
 - python: switch ingest validator to use libresourcecount
 - support drop-in bash completions for external commands
 - libidset: conform to RFC 22 changes for unordered input
