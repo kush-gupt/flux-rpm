@@ -197,7 +197,7 @@ jobs:
                   next
                 }
                 END { if (buf) print buf }
-              ' | head -3 | sed 's/^ *\* //; s/ (#[0-9,#]*)$//; s/`//g')
+              ' | sed 's/^ *\* //; s/ (#[0-9,#]*)$//; s/`//g')
             fi
 
             # Build changelog entries
