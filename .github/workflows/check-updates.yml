@@ -197,7 +197,7 @@ jobs:
                   next
                 }
                 END { if (buf) print buf }
-              ' | head -3 | sed 's/^ *\* //; s/ (#[0-9,#]*)$//; s/`//g')
+              ' | sed 's/^ *\* //; s/ (#[0-9,#]*)$//; s/`//g')
             fi
 
             # Build changelog entries
@@ -222,6 +222,37 @@ jobs:
             fi
           fi
 
+          # Scan the full release-notes section (every subsection, not
+          # just Features/Fixes; the release-body fallback text when that
+          # was used) for behavior or config changes that can affect
+          # packaging: config files and install paths, systemd units and
+          # daemons, renamed/moved/removed commands or features, changed
+          # defaults, deprecations, plugin/module and soname/ABI notes,
+          # environment variables, new tools. Bullets are joined across
+          # wrapped lines first, the same way the headline extraction
+          # joins them, so each bullet is judged whole. Matches are
+          # reported in the PR body under "Packaging watch"; this
+          # replaces the old manual "skim the release notes" checkbox.
+          PACKAGING_WATCH="Upstream release notes could not be scanned automatically; skim them manually for behavior or config changes that affect packaging."
+          PACKAGING_HUMAN="- [ ] Skim the release notes for behavior or config changes that affect packaging"
+          if [ -n "$SECTION" ]; then
+            PKG_HITS=$(echo "$SECTION" | awk '
+              /^#{1,6} / { if (buf) { print buf; buf="" }; next }
+              /^ {0,3}[*-] / { if (buf) print buf; buf = $0; next }
+              buf && /[^ ]/ { sub(/^[[:space:]]+/, ""); buf = buf " " $0; next }
+              /^ *$/ { if (buf) { print buf; buf="" } }
+              END { if (buf) print buf }
+            ' | grep -iE 'config|\.conf\b|/etc/|systemd|unit file|\bdaemon|renamed?\b|\bmoved\b|relocat|install(ation)?[- ](path|dir|prefix)|\bprefix (is|was|now|changed|moved|set)\b|deprecat|drop(ped|ping)? support|removed? support|no longer support|\bdefault\b|plugin|completions?\b|\bsoname\b|\babi\b|break(s|ing)? (the )?(abi|api)|environment variable|new (command|executable|binary|tool|daemon|utility|option|flag)s?\b|add(s|ed|ing)?\b[^.]{0,60}\b(command|subcommand|executable|binary|tool|daemon)\b|loadable module|module director' \
+              | sed 's/^ *[*-] //; s/ (#[0-9,#]*)$//; s/`//g' || true)
+            if [ -n "$PKG_HITS" ]; then
+              PACKAGING_WATCH=$(echo "$PKG_HITS" | sed 's/^/- /')
+              PACKAGING_HUMAN="- [ ] Review the packaging-relevant changes flagged under \"Packaging watch\" above"
+            else
+              PACKAGING_WATCH="No packaging-relevant behavior or config changes detected in the upstream release notes."
+              PACKAGING_HUMAN="- [x] Release notes automatically scanned for behavior/config changes affecting packaging: none detected"
+            fi
+          fi
+
           # rpmbuild expands %macros inside %changelog too; escape any
           # literal % from the upstream notes (e.g. "50% faster").
           sed -i 's/%/%%/g' /tmp/changelog_entries.txt
@@ -231,6 +262,8 @@ jobs:
 
           { echo "entries<<CHANGELOG_EOF"; cat /tmp/changelog_entries.txt; echo "CHANGELOG_EOF"; } >> $GITHUB_OUTPUT
           { echo "highlights<<HIGHLIGHTS_EOF"; echo "$HIGHLIGHTS"; echo "HIGHLIGHTS_EOF"; } >> $GITHUB_OUTPUT
+          { echo "packaging_watch<<PKGWATCH_EOF"; echo "$PACKAGING_WATCH"; echo "PKGWATCH_EOF"; } >> $GITHUB_OUTPUT
+          { echo "packaging_human<<PKGHUMAN_EOF"; echo "$PACKAGING_HUMAN"; echo "PKGHUMAN_EOF"; } >> $GITHUB_OUTPUT
 
       - name: Update spec and sources
         id: update-spec
@@ -533,8 +566,11 @@ jobs:
             ${{ steps.update-spec.outputs.patch_warnings }}
             ${{ steps.update-spec.outputs.files_warnings }}
 
+            ### Packaging watch (automated)
+            ${{ steps.changelog.outputs.packaging_watch }}
+
             ### Still needs a human
-            - [ ] Skim the release notes for behavior or config changes that affect packaging
+            ${{ steps.changelog.outputs.packaging_human }}
 
             ---
             *Opened by the Check for Updates workflow. The build matrix runs automatically on this PR.*
