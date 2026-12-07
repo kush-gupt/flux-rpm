@@ -139,6 +139,7 @@ find %{buildroot}%{_libexecdir}/flux/cmd -name '*.py' -exec chmod 755 {} \;
 - Fix: traverser: fix a hang and a crash in subgraph removal
 - Fix: testsuite: use updated invalid idset input
 - Fix: qmanager: a free in one queue must reconsider blocked jobs in every queue
+- Fix: reapi: reject duplicate jobid in reapi_cli match
 
 * Thu Dec 03 2026 Kush Gupta <kushalgupta@gmail.com> - 0.57.0-2
 - Escape %%config in a %%files comment (rpmlint macro-in-comment)
